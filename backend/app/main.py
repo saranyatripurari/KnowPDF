@@ -11,7 +11,6 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.database import get_db_manager
 from app.routes import auth, chat, documents, health
-from app.services.auth_service import ensure_auth_indexes
 from app.utils.logging_config import setup_logging
 
 settings = get_settings()
@@ -21,15 +20,9 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Manage MongoDB Atlas connection lifecycle during server startup and shutdown."""
+    """Keep MongoDB network initialization from delaying Uvicorn's port binding."""
     logger.info("Starting PDF RAG Assistant backend...")
     db = get_db_manager()
-    db.connect(raise_on_error=False)
-    if db.is_connected:
-        try:
-            ensure_auth_indexes(db.get_database())
-        except Exception:
-            logger.exception("Could not initialize authentication indexes.")
     yield
     db.close()
     logger.info("PDF RAG Assistant backend stopped.")
