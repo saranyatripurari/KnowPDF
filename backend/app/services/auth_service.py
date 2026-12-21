@@ -1,9 +1,10 @@
-"""Security helpers and Gmail email delivery for authentication."""
+"""Security helpers and email delivery for authentication."""
 
 from datetime import datetime, timezone
 from email.message import EmailMessage
 import hashlib
 import hmac
+import html
 import logging
 import secrets
 import smtplib
@@ -17,6 +18,8 @@ from pymongo.database import Database
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
 
 def utc_now() -> datetime:
@@ -69,106 +72,138 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def _build_otp_content(otp: str, purpose: str) -> tuple[str, str]:
-    """Build subject and plain-text body for an OTP email."""
-    action = "verify your email address" if purpose == "register" else "reset your password"
-    subject = "Your PDF RAG Assistant verification code"
-    body = (
+def _build_otp_content(otp: str, purpose: str, sender_name: str = "KnowPDF") -> tuple[str, str, str]:
+    """Build subject, plain-text body, and HTML body for an OTP email."""
+    if purpose == "register":
+        action = "verify your email address"
+        heading = "Verify your email address"
+    elif purpose == "login":
+        action = "complete your sign in"
+        heading = "Your sign-in verification code"
+    else:
+        action = "reset your password"
+        heading = "Reset your password"
+
+    safe_app_name = html.escape(sender_name or "KnowPDF")
+    safe_action = html.escape(action)
+    safe_heading = html.escape(heading)
+    safe_otp = html.escape(otp)
+
+    subject = f"Your {sender_name or 'KnowPDF'} verification code"
+    text_body = (
         f"Your code to {action} is {otp}.\n\n"
         "It expires in 5 minutes. If you did not request this code, you can ignore this email."
     )
-    return subject, body
+    html_body = (
+        "<!DOCTYPE html>"
+        "<html lang=\"en\">"
+        "<body style=\"margin:0;padding:24px;background-color:#f4f6f9;font-family:Arial,Helvetica,sans-serif;color:#1f2937;\">"
+        "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:520px;margin:0 auto;background:#ffffff;border-radius:10px;border:1px solid #e5e7eb;overflow:hidden;\">"
+        "<tr><td style=\"padding:24px 28px 12px 28px;border-bottom:1px solid #f1f5f9;\">"
+        f"<div style=\"font-size:18px;font-weight:700;color:#111827;\">{safe_app_name}</div>"
+        "</td></tr>"
+        "<tr><td style=\"padding:24px 28px;\">"
+        f"<h1 style=\"margin:0 0 12px 0;font-size:20px;font-weight:600;color:#111827;\">{safe_heading}</h1>"
+        f"<p style=\"margin:0 0 20px 0;font-size:15px;line-height:1.5;color:#374151;\">Use the verification code below to {safe_action}:</p>"
+        f"<div style=\"margin:0 0 20px 0;padding:16px 20px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;text-align:center;font-size:30px;font-weight:700;letter-spacing:8px;color:#111827;\">{safe_otp}</div>"
+        "<p style=\"margin:0 0 8px 0;font-size:14px;line-height:1.5;color:#4b5563;\">This code expires in <strong>5 minutes</strong> and can only be used once.</p>"
+        "<p style=\"margin:0;font-size:13px;line-height:1.5;color:#6b7280;\">If you did not request this code, you can safely ignore this email.</p>"
+        "</td></tr>"
+        "</table>"
+        "</body>"
+        "</html>"
+    )
+    return subject, text_body, html_body
 
 
 def _resolve_email_provider(settings) -> str:
-    """Select the active Gmail delivery backend without exposing credentials."""
-    configured = (getattr(settings, "email_provider", "auto") or "auto").strip().lower()
-    if configured in ("gmail_webhook", "smtp"):
-        return configured
-
-    # auto mode: prefer Google Apps Script HTTPS webhook on Render free tier
-    webhook_url = (getattr(settings, "gmail_webhook_url", "") or "").strip()
-    webhook_secret = (getattr(settings, "gmail_webhook_secret", "") or "").strip()
-    if webhook_url.startswith("https://") and webhook_secret:
-        return "gmail_webhook"
-    return "smtp"
+    """Resolve the explicitly configured email delivery provider."""
+    configured = (getattr(settings, "email_provider", "brevo") or "brevo").strip().lower()
+    if configured == "smtp":
+        return "smtp"
+    return "brevo"
 
 
-def _send_via_gmail_webhook(
-    settings, email: str, subject: str, body: str, purpose: str
+def _send_via_brevo(
+    settings,
+    email: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+    purpose: str,
 ) -> None:
-    """Deliver an OTP through a free Google Apps Script Web App over HTTPS (port 443).
+    """Deliver an OTP email over HTTPS (port 443) via Brevo Transactional Email API."""
+    api_key = (getattr(settings, "brevo_api_key", "") or "").strip()
+    sender_email = (getattr(settings, "brevo_sender_email", "") or "").strip()
+    sender_name = (getattr(settings, "brevo_sender_name", "KnowPDF") or "KnowPDF").strip()
+    timeout = int(
+        getattr(settings, "email_timeout_seconds", getattr(settings, "smtp_timeout_seconds", 20))
+    )
 
-    This uses only your existing Gmail account and bypasses Render Free tier's
-    outbound SMTP port restrictions (25, 465, 587).
-    """
-    webhook_url = (getattr(settings, "gmail_webhook_url", "") or "").strip()
-    webhook_secret = (getattr(settings, "gmail_webhook_secret", "") or "").strip()
-    timeout = int(getattr(settings, "smtp_timeout_seconds", 20))
-
-    if not webhook_url.startswith("https://") or not webhook_secret:
+    if not api_key or not sender_email:
         raise RuntimeError(
-            "Gmail HTTPS webhook is not configured. Set GMAIL_WEBHOOK_URL and GMAIL_WEBHOOK_SECRET."
+            "Brevo email delivery is not configured. Set BREVO_API_KEY and BREVO_SENDER_EMAIL."
         )
 
     payload = {
-        "secret": webhook_secret,
-        "to": email,
+        "sender": {"name": sender_name, "email": sender_email},
+        "to": [{"email": email}],
         "subject": subject,
-        "body": body,
+        "textContent": text_body,
+        "htmlContent": html_body,
+    }
+    headers = {
+        "api-key": api_key,
+        "accept": "application/json",
+        "content-type": "application/json",
     }
 
-    logger.info("Gmail HTTPS webhook send starting (purpose=%s)", purpose)
+    logger.info("Brevo HTTPS email send starting (purpose=%s)", purpose)
     try:
-        # Google Apps Script web apps respond with a 302 redirect on POST.
         response = httpx.post(
-            webhook_url,
+            BREVO_API_URL,
             json=payload,
+            headers=headers,
             timeout=timeout,
-            follow_redirects=True,
         )
+    except httpx.TimeoutException as exc:
+        logger.error(
+            "Brevo OTP delivery failed (purpose=%s, stage=request, error=TimeoutException)",
+            purpose,
+        )
+        raise RuntimeError("Brevo email delivery timed out.") from exc
     except httpx.HTTPError as exc:
         logger.error(
-            "Gmail HTTPS webhook delivery failed (purpose=%s, stage=request, error=%s)",
+            "Brevo OTP delivery failed (purpose=%s, stage=request, error=%s)",
             purpose,
             type(exc).__name__,
         )
-        raise RuntimeError("Gmail HTTPS webhook delivery failed due to a network error.") from exc
+        raise RuntimeError("Brevo email delivery failed due to a network error.") from exc
 
     if response.status_code >= 400:
         logger.error(
-            "Gmail HTTPS webhook delivery failed (purpose=%s, stage=response, status=%d)",
+            "Brevo OTP delivery failed (purpose=%s, stage=response, status=%d)",
             purpose,
             response.status_code,
         )
-        raise RuntimeError(
-            f"Gmail HTTPS webhook rejected request (HTTP {response.status_code})."
-        )
+        raise RuntimeError(f"Brevo email API rejected request (HTTP {response.status_code}).")
 
-    try:
-        data = response.json()
-    except ValueError as exc:
-        logger.error(
-            "Gmail HTTPS webhook delivery failed (purpose=%s, stage=parse, status=%d)",
-            purpose,
-            response.status_code,
-        )
-        raise RuntimeError(
-            "Gmail HTTPS webhook returned a non-JSON response. Check Web App deployment permissions."
-        ) from exc
-
-    if not data.get("ok"):
-        logger.error(
-            "Gmail HTTPS webhook delivery failed (purpose=%s, stage=app_error)",
-            purpose,
-        )
-        raise RuntimeError("Gmail HTTPS webhook reported a delivery error.")
-
-    logger.info("Gmail HTTPS webhook accepted OTP email (purpose=%s)", purpose)
+    logger.info(
+        "Brevo accepted OTP email (purpose=%s, status=%d)",
+        purpose,
+        response.status_code,
+    )
 
 
-def _send_via_smtp(settings, email: str, subject: str, body: str, purpose: str) -> None:
-    """Deliver an OTP through Gmail SMTP using implicit TLS (port 465) or STARTTLS (port 587)."""
+def _send_via_smtp(
+    settings,
+    email: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+    purpose: str,
+) -> None:
+    """Deliver an OTP through SMTP using implicit TLS (port 465) or STARTTLS (port 587)."""
     smtp_host = settings.smtp_host.strip()
     smtp_port = int(settings.smtp_port)
     smtp_user = settings.smtp_user.strip()
@@ -190,7 +225,8 @@ def _send_via_smtp(settings, email: str, subject: str, body: str, purpose: str) 
     message["Subject"] = subject
     message["From"] = smtp_from_email
     message["To"] = email
-    message.set_content(body)
+    message.set_content(text_body)
+    message.add_alternative(html_body, subtype="html")
 
     use_ssl = smtp_port == 465
     stage = "connect"
@@ -252,15 +288,16 @@ def _send_via_smtp(settings, email: str, subject: str, body: str, purpose: str) 
 
 
 def send_otp_email(email: str, otp: str, purpose: str) -> None:
-    """Deliver an OTP via free Gmail HTTPS webhook (port 443) or Gmail SMTP."""
+    """Deliver an OTP via Brevo Transactional Email API (default) or explicit SMTP fallback."""
     settings = get_settings()
-    subject, body = _build_otp_content(otp, purpose)
+    sender_name = (getattr(settings, "brevo_sender_name", "KnowPDF") or "KnowPDF").strip()
+    subject, text_body, html_body = _build_otp_content(otp, purpose, sender_name=sender_name)
     provider = _resolve_email_provider(settings)
 
-    if provider == "gmail_webhook":
-        _send_via_gmail_webhook(settings, email, subject, body, purpose)
+    if provider == "smtp":
+        _send_via_smtp(settings, email, subject, text_body, html_body, purpose)
     else:
-        _send_via_smtp(settings, email, subject, body, purpose)
+        _send_via_brevo(settings, email, subject, text_body, html_body, purpose)
 
 
 def make_otp_document(email: str, purpose: str, otp: str, now: datetime) -> dict[str, Any]:

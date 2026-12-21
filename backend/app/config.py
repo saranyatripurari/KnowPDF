@@ -65,15 +65,19 @@ class Settings(BaseSettings):
         description="Optional comma-separated DNS servers for SRV lookup (e.g. 8.8.8.8,1.1.1.1).",
     )
 
-    # Authentication and Gmail Delivery (SMTP locally + free Gmail Apps Script HTTPS bridge on Render)
+    # Authentication and Email Delivery (Brevo Transactional Email API + optional SMTP fallback)
     auth_secret_key: str = Field(default="", alias="AUTH_SECRET_KEY")
     email_provider: str = Field(
-        default="auto",
+        default="brevo",
         alias="EMAIL_PROVIDER",
-        description="Email backend: 'auto' (Gmail webhook if set, else SMTP), 'gmail_webhook', or 'smtp'.",
+        description="Email backend: 'brevo' (default, HTTPS port 443) or 'smtp' (explicit fallback).",
     )
-    gmail_webhook_url: str = Field(default="", alias="GMAIL_WEBHOOK_URL")
-    gmail_webhook_secret: str = Field(default="", alias="GMAIL_WEBHOOK_SECRET")
+    brevo_api_key: str = Field(default="", alias="BREVO_API_KEY")
+    brevo_sender_email: str = Field(default="", alias="BREVO_SENDER_EMAIL")
+    brevo_sender_name: str = Field(default="KnowPDF", alias="BREVO_SENDER_NAME")
+    email_timeout_seconds: int = Field(
+        default=20, ge=5, le=60, alias="EMAIL_TIMEOUT_SECONDS"
+    )
     smtp_host: str = Field(default="smtp.gmail.com", alias="SMTP_HOST")
     smtp_port: int = Field(default=587, ge=1, le=65535, alias="SMTP_PORT")
     smtp_user: str = Field(default="", alias="SMTP_USER")
@@ -183,13 +187,14 @@ class Settings(BaseSettings):
         return len(key) >= 32 and key not in PLACEHOLDER_VALUES
 
     @property
-    def is_gmail_webhook_configured(self) -> bool:
-        url = self.gmail_webhook_url.strip()
-        secret = self.gmail_webhook_secret.strip()
+    def is_brevo_configured(self) -> bool:
+        key = self.brevo_api_key.strip()
+        sender = self.brevo_sender_email.strip()
         return (
-            url.startswith("https://")
-            and bool(secret)
-            and secret not in PLACEHOLDER_VALUES
+            bool(key)
+            and key not in PLACEHOLDER_VALUES
+            and bool(sender)
+            and sender not in PLACEHOLDER_VALUES
         )
 
     @property

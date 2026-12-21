@@ -435,6 +435,8 @@ class SMTPEmailServiceTests(unittest.TestCase):
             "SettingsStub",
             (),
             {
+                "email_provider": "smtp",
+                "brevo_sender_name": "KnowPDF",
                 "smtp_host": " smtp.gmail.com ",
                 "smtp_port": 587,
                 "smtp_user": " sender@example.com ",
@@ -479,6 +481,8 @@ class SMTPEmailServiceTests(unittest.TestCase):
             "SettingsStub",
             (),
             {
+                "email_provider": "smtp",
+                "brevo_sender_name": "KnowPDF",
                 "smtp_host": "smtp.gmail.com",
                 "smtp_port": 587,
                 "smtp_user": "sender@example.com",
@@ -499,27 +503,19 @@ class SMTPEmailServiceTests(unittest.TestCase):
         self.assertNotIn("send_message", [call[0] for call in server.calls])
         self.assertIsNotNone(server.exit_state[0])
 
-    def test_auto_provider_prefers_gmail_webhook_https(self):
+    def test_brevo_https_sends_html_and_text_otp_email(self):
         settings = type(
             "SettingsStub",
             (),
             {
-                "email_provider": "auto",
-                "gmail_webhook_url": "https://script.google.com/macros/s/test/exec",
-                "gmail_webhook_secret": "super-secret-webhook-key",
-                "smtp_host": "smtp.gmail.com",
-                "smtp_port": 587,
-                "smtp_user": "sender@example.com",
-                "smtp_password": "abcdefghijklmnop",
-                "smtp_from_email": "sender@example.com",
-                "smtp_timeout_seconds": 15,
+                "email_provider": "brevo",
+                "brevo_api_key": "xkeysib-test-secret-value",
+                "brevo_sender_email": "sender@example.com",
+                "brevo_sender_name": "KnowPDF",
+                "email_timeout_seconds": 15,
             },
         )()
-        response = type(
-            "ResponseStub",
-            (),
-            {"status_code": 200, "json": staticmethod(lambda: {"ok": True})},
-        )()
+        response = type("ResponseStub", (), {"status_code": 201})()
 
         with self.assertLogs(auth_service.logger, level="INFO") as captured_logs:
             with (
@@ -531,41 +527,87 @@ class SMTPEmailServiceTests(unittest.TestCase):
 
         smtp.assert_not_called()
         post.assert_called_once()
-        self.assertEqual(
-            post.call_args.args[0],
-            "https://script.google.com/macros/s/test/exec",
-        )
-        self.assertTrue(post.call_args.kwargs["follow_redirects"])
-        self.assertEqual(post.call_args.kwargs["json"]["to"], "recipient@example.com")
-        self.assertEqual(post.call_args.kwargs["json"]["secret"], "super-secret-webhook-key")
+        self.assertEqual(post.call_args.args[0], auth_service.BREVO_API_URL)
+        self.assertEqual(post.call_args.kwargs["headers"]["api-key"], "xkeysib-test-secret-value")
+        self.assertEqual(post.call_args.kwargs["timeout"], 15)
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["sender"], {"name": "KnowPDF", "email": "sender@example.com"})
+        self.assertEqual(payload["to"], [{"email": "recipient@example.com"}])
+        self.assertIn("654321", payload["textContent"])
+        self.assertIn("654321", payload["htmlContent"])
+        self.assertIn("5 minutes", payload["htmlContent"])
         logs = "\n".join(captured_logs.output)
-        self.assertIn("Gmail HTTPS webhook accepted OTP email", logs)
-        for secret in ("super-secret-webhook-key", "654321", "recipient@example.com"):
+        self.assertIn("Brevo accepted OTP email", logs)
+        for secret in ("xkeysib-test-secret-value", "654321", "recipient@example.com"):
             self.assertNotIn(secret, logs)
 
-    def test_gmail_webhook_rejects_error_response(self):
+    def test_brevo_https_raises_on_api_error_status(self):
         settings = type(
             "SettingsStub",
             (),
             {
-                "email_provider": "gmail_webhook",
-                "gmail_webhook_url": "https://script.google.com/macros/s/test/exec",
-                "gmail_webhook_secret": "super-secret-webhook-key",
-                "smtp_timeout_seconds": 15,
+                "email_provider": "brevo",
+                "brevo_api_key": "xkeysib-test-secret-value",
+                "brevo_sender_email": "sender@example.com",
+                "brevo_sender_name": "KnowPDF",
+                "email_timeout_seconds": 15,
             },
         )()
-        response = type(
-            "ResponseStub",
-            (),
-            {"status_code": 200, "json": staticmethod(lambda: {"ok": False, "error": "bad secret"})},
-        )()
+        response = type("ResponseStub", (), {"status_code": 401})()
 
         with (
             patch.object(auth_service, "get_settings", return_value=settings),
             patch.object(auth_service.httpx, "post", return_value=response),
-            self.assertRaises(RuntimeError),
+            self.assertRaises(RuntimeError) as ctx,
         ):
             auth_service.send_otp_email("recipient@example.com", "112233", "password_reset")
+
+        self.assertIn("401", str(ctx.exception))
+        self.assertNotIn("xkeysib-test-secret-value", str(ctx.exception))
+        self.assertNotIn("112233", str(ctx.exception))
+
+    def test_brevo_https_raises_on_timeout(self):
+        settings = type(
+            "SettingsStub",
+            (),
+            {
+                "email_provider": "brevo",
+                "brevo_api_key": "xkeysib-test-secret-value",
+                "brevo_sender_email": "sender@example.com",
+                "brevo_sender_name": "KnowPDF",
+                "email_timeout_seconds": 10,
+            },
+        )()
+
+        with (
+            patch.object(auth_service, "get_settings", return_value=settings),
+            patch.object(
+                auth_service.httpx,
+                "post",
+                side_effect=auth_service.httpx.TimeoutException("timed out"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            auth_service.send_otp_email("recipient@example.com", "223344", "login")
+
+    def test_brevo_requires_api_key_and_sender_email(self):
+        settings = type(
+            "SettingsStub",
+            (),
+            {
+                "email_provider": "brevo",
+                "brevo_api_key": "",
+                "brevo_sender_email": "",
+                "brevo_sender_name": "KnowPDF",
+                "email_timeout_seconds": 15,
+            },
+        )()
+
+        with (
+            patch.object(auth_service, "get_settings", return_value=settings),
+            self.assertRaises(RuntimeError),
+        ):
+            auth_service.send_otp_email("recipient@example.com", "334455", "register")
 
     def test_smtp_port_465_uses_implicit_ssl(self):
         settings = type(
