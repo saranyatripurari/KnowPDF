@@ -499,6 +499,104 @@ class SMTPEmailServiceTests(unittest.TestCase):
         self.assertNotIn("send_message", [call[0] for call in server.calls])
         self.assertIsNotNone(server.exit_state[0])
 
+    def test_auto_provider_prefers_gmail_webhook_https(self):
+        settings = type(
+            "SettingsStub",
+            (),
+            {
+                "email_provider": "auto",
+                "gmail_webhook_url": "https://script.google.com/macros/s/test/exec",
+                "gmail_webhook_secret": "super-secret-webhook-key",
+                "smtp_host": "smtp.gmail.com",
+                "smtp_port": 587,
+                "smtp_user": "sender@example.com",
+                "smtp_password": "abcdefghijklmnop",
+                "smtp_from_email": "sender@example.com",
+                "smtp_timeout_seconds": 15,
+            },
+        )()
+        response = type(
+            "ResponseStub",
+            (),
+            {"status_code": 200, "json": staticmethod(lambda: {"ok": True})},
+        )()
+
+        with self.assertLogs(auth_service.logger, level="INFO") as captured_logs:
+            with (
+                patch.object(auth_service, "get_settings", return_value=settings),
+                patch.object(auth_service.httpx, "post", return_value=response) as post,
+                patch.object(auth_service.smtplib, "SMTP") as smtp,
+            ):
+                auth_service.send_otp_email("recipient@example.com", "654321", "register")
+
+        smtp.assert_not_called()
+        post.assert_called_once()
+        self.assertEqual(
+            post.call_args.args[0],
+            "https://script.google.com/macros/s/test/exec",
+        )
+        self.assertTrue(post.call_args.kwargs["follow_redirects"])
+        self.assertEqual(post.call_args.kwargs["json"]["to"], "recipient@example.com")
+        self.assertEqual(post.call_args.kwargs["json"]["secret"], "super-secret-webhook-key")
+        logs = "\n".join(captured_logs.output)
+        self.assertIn("Gmail HTTPS webhook accepted OTP email", logs)
+        for secret in ("super-secret-webhook-key", "654321", "recipient@example.com"):
+            self.assertNotIn(secret, logs)
+
+    def test_gmail_webhook_rejects_error_response(self):
+        settings = type(
+            "SettingsStub",
+            (),
+            {
+                "email_provider": "gmail_webhook",
+                "gmail_webhook_url": "https://script.google.com/macros/s/test/exec",
+                "gmail_webhook_secret": "super-secret-webhook-key",
+                "smtp_timeout_seconds": 15,
+            },
+        )()
+        response = type(
+            "ResponseStub",
+            (),
+            {"status_code": 200, "json": staticmethod(lambda: {"ok": False, "error": "bad secret"})},
+        )()
+
+        with (
+            patch.object(auth_service, "get_settings", return_value=settings),
+            patch.object(auth_service.httpx, "post", return_value=response),
+            self.assertRaises(RuntimeError),
+        ):
+            auth_service.send_otp_email("recipient@example.com", "112233", "password_reset")
+
+    def test_smtp_port_465_uses_implicit_ssl(self):
+        settings = type(
+            "SettingsStub",
+            (),
+            {
+                "email_provider": "smtp",
+                "smtp_host": "smtp.gmail.com",
+                "smtp_port": 465,
+                "smtp_user": "sender@example.com",
+                "smtp_password": "abcdefghijklmnop",
+                "smtp_from_email": "sender@example.com",
+                "smtp_timeout_seconds": 20,
+            },
+        )()
+        server = SMTPServerStub()
+
+        with (
+            patch.object(auth_service, "get_settings", return_value=settings),
+            patch.object(auth_service.smtplib, "SMTP_SSL", return_value=server) as smtp_ssl,
+            patch.object(auth_service.smtplib, "SMTP") as smtp,
+        ):
+            auth_service.send_otp_email("recipient@example.com", "123456", "register")
+
+        smtp.assert_not_called()
+        smtp_ssl.assert_called_once()
+        self.assertEqual(
+            [call[0] for call in server.calls],
+            ["ehlo", "login", "send_message"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

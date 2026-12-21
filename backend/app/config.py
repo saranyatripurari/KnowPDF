@@ -65,13 +65,23 @@ class Settings(BaseSettings):
         description="Optional comma-separated DNS servers for SRV lookup (e.g. 8.8.8.8,1.1.1.1).",
     )
 
-    # Authentication and Gmail SMTP
+    # Authentication and Gmail Delivery (SMTP locally + free Gmail Apps Script HTTPS bridge on Render)
     auth_secret_key: str = Field(default="", alias="AUTH_SECRET_KEY")
+    email_provider: str = Field(
+        default="auto",
+        alias="EMAIL_PROVIDER",
+        description="Email backend: 'auto' (Gmail webhook if set, else SMTP), 'gmail_webhook', or 'smtp'.",
+    )
+    gmail_webhook_url: str = Field(default="", alias="GMAIL_WEBHOOK_URL")
+    gmail_webhook_secret: str = Field(default="", alias="GMAIL_WEBHOOK_SECRET")
     smtp_host: str = Field(default="smtp.gmail.com", alias="SMTP_HOST")
     smtp_port: int = Field(default=587, ge=1, le=65535, alias="SMTP_PORT")
     smtp_user: str = Field(default="", alias="SMTP_USER")
     smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
     smtp_from_email: str = Field(default="", alias="SMTP_FROM_EMAIL")
+    smtp_timeout_seconds: int = Field(
+        default=20, ge=5, le=60, alias="SMTP_TIMEOUT_SECONDS"
+    )
 
     # Groq LLM
     groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
@@ -171,6 +181,28 @@ class Settings(BaseSettings):
     def is_auth_configured(self) -> bool:
         key = self.auth_secret_key.strip()
         return len(key) >= 32 and key not in PLACEHOLDER_VALUES
+
+    @property
+    def is_gmail_webhook_configured(self) -> bool:
+        url = self.gmail_webhook_url.strip()
+        secret = self.gmail_webhook_secret.strip()
+        return (
+            url.startswith("https://")
+            and bool(secret)
+            and secret not in PLACEHOLDER_VALUES
+        )
+
+    @property
+    def is_smtp_configured(self) -> bool:
+        return all(
+            value.strip()
+            for value in (
+                self.smtp_host,
+                self.smtp_user,
+                self.smtp_password,
+                self.smtp_from_email,
+            )
+        )
 
     @property
     def frontend_dir(self) -> Path:
