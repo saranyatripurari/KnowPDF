@@ -144,6 +144,14 @@ def _send_via_brevo(
         raise RuntimeError(
             "Brevo email delivery is not configured. Set BREVO_API_KEY and BREVO_SENDER_EMAIL."
         )
+    if api_key.startswith("xsmtpsib-"):
+        logger.error(
+            "Brevo OTP delivery misconfigured (purpose=%s, error=smtp_key_provided_instead_of_api_key)",
+            purpose,
+        )
+        raise RuntimeError(
+            "BREVO_API_KEY must be a Brevo REST API key (starts with 'xkeysib-'), not an SMTP key ('xsmtpsib-')."
+        )
 
     payload = {
         "sender": {"name": sender_name, "email": sender_email},
@@ -181,10 +189,18 @@ def _send_via_brevo(
         raise RuntimeError("Brevo email delivery failed due to a network error.") from exc
 
     if response.status_code >= 400:
+        brevo_code = None
+        try:
+            err_body = response.json()
+            if isinstance(err_body, dict) and err_body.get("code"):
+                brevo_code = str(err_body["code"])[:64]
+        except (ValueError, AttributeError):
+            pass
         logger.error(
-            "Brevo OTP delivery failed (purpose=%s, stage=response, status=%d)",
+            "Brevo OTP delivery failed (purpose=%s, stage=response, status=%d, code=%s)",
             purpose,
             response.status_code,
+            brevo_code,
         )
         raise RuntimeError(f"Brevo email API rejected request (HTTP {response.status_code}).")
 
