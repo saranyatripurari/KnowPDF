@@ -10,7 +10,7 @@ KnowPDF is an AI-powered chatbot that allows users to upload PDF documents and a
 - **Database:** MongoDB Atlas
 - **Vector Search:** MongoDB Atlas Vector Search
 - **LLM:** Groq API
-- **Embeddings:** Sentence Transformers
+- **Embeddings:** FastEmbed with ONNX Runtime
 - **PDF Processing:** PyMuPDF
 
 ## Project Structure
@@ -33,7 +33,7 @@ RAG chatbot/
 │   │   │   ├── auth_service.py       # Password hashing, OTP security & Gmail SMTP
 │   │   │   ├── pdf_processor.py     # PyMuPDF streaming text extraction & OCR detection
 │   │   │   ├── text_chunker.py      # Overlapping chunker preserving exact page numbers
-│   │   │   ├── embedding_service.py # Lazy SentenceTransformer wrapper (384 dims)
+│   │   │   ├── embedding_service.py # Lazy FastEmbed ONNX wrapper (384 dims)
 │   │   │   ├── vector_search.py     # Atlas $vectorSearch + streaming cosine fallback
 │   │   │   ├── groq_service.py      # Groq SDK answer generation & query rewriting
 │   │   │   └── rag_service.py       # End-to-end ingestion & Q&A orchestration
@@ -60,7 +60,7 @@ KnowPDF is an AI-powered chatbot that allows users to upload PDF documents and a
 - **Database:** MongoDB Atlas
 - **Vector Search:** MongoDB Atlas Vector Search
 - **LLM:** Groq API
-- **Embeddings:** Sentence Transformers
+- **Embeddings:** FastEmbed with ONNX Runtime
 - **PDF Processing:** PyMuPDF
 
 ## Key Features
@@ -90,6 +90,8 @@ OCR is disabled by default to keep memory use low on small hosting plans; set
 `OCR_ENABLED=true` to process scanned PDFs. OCR loads an additional local model.
 PDF ingestion is limited to one document at a time per service instance, and
 embedding inference is serialized to avoid concurrent memory spikes.
+Embeddings use FastEmbed's ONNX Runtime backend to avoid loading PyTorch on
+small-memory hosting plans.
 
 ## Developer
 **Tripurari Saranya**

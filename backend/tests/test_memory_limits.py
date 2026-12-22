@@ -28,14 +28,15 @@ class FakeEmbeddingModel:
         self.max_active_calls = 0
         self.lock = threading.Lock()
 
-    def encode(self, *_args, **_kwargs):
-        with self.lock:
-            self.active_calls += 1
-            self.max_active_calls = max(self.max_active_calls, self.active_calls)
-        time.sleep(0.02)
-        with self.lock:
-            self.active_calls -= 1
-        return np.asarray([1.0, 2.0])
+    def embed(self, texts, **_kwargs):
+        for _text in texts:
+            with self.lock:
+                self.active_calls += 1
+                self.max_active_calls = max(self.max_active_calls, self.active_calls)
+            time.sleep(0.02)
+            with self.lock:
+                self.active_calls -= 1
+            yield np.asarray([3.0, 4.0])
 
 
 class MemoryLimitTests(unittest.TestCase):
@@ -67,6 +68,21 @@ class MemoryLimitTests(unittest.TestCase):
             request.join()
 
         self.assertEqual(model.max_active_calls, 1)
+        vector = service.embed_query("normalize this")
+        self.assertAlmostEqual(sum(value * value for value in vector), 1.0)
+
+    def test_embedding_dimension_mismatch_is_reported(self):
+        service = EmbeddingService(
+            SimpleNamespace(
+                embedding_model="test-model",
+                embedding_dimensions=3,
+                embedding_batch_size=8,
+            )
+        )
+        service._model = FakeEmbeddingModel()
+
+        with self.assertRaisesRegex(ValueError, "expected 3"):
+            service.embed_query("query")
 
     def test_upload_is_rejected_while_another_ingestion_holds_slot(self):
         upload = UploadFile(

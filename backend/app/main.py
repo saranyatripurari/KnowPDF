@@ -32,7 +32,7 @@ app = FastAPI(
     title="PDF RAG Assistant API",
     description=(
         "Production-structured PDF-based Retrieval-Augmented Generation (RAG) API "
-        "powered by FastAPI, PyMuPDF, sentence-transformers (all-MiniLM-L6-v2), "
+        "powered by FastAPI, PyMuPDF, FastEmbed ONNX (all-MiniLM-L6-v2), "
         "MongoDB Atlas Vector Search (with cosine similarity fallback), and Groq LLM."
     ),
     version="1.0.0",
