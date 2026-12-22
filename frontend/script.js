@@ -276,7 +276,7 @@
       const detail =
         payload && typeof payload === "object"
           ? formatErrorDetail(payload.detail || payload.message || payload)
-          : String(payload || response.statusText);
+          : formatNonJsonError(response.status, response.statusText, contentType, payload);
       const err = new Error(detail);
       err.status = response.status;
       if (response.status === 401 && !path.startsWith("/api/auth/")) {
@@ -285,6 +285,23 @@
       throw err;
     }
     return payload;
+  }
+
+  function formatNonJsonError(status, statusText, contentType, payload) {
+    const text = String(payload || "").trim();
+    const isHtml =
+      contentType.toLowerCase().includes("text/html") ||
+      /^<!doctype\s+html/i.test(text) ||
+      /^<html[\s>]/i.test(text);
+
+    if (status === 502 || status === 503 || status === 504) {
+      return `Server is temporarily unavailable (HTTP ${status}). It may be waking up or restarting — please try again in a moment.`;
+    }
+    if (isHtml || !text) {
+      const label = statusText ? ` ${statusText}` : "";
+      return `Server returned an unexpected error (HTTP ${status}${label}).`;
+    }
+    return text.length > 300 ? `${text.slice(0, 297)}...` : text;
   }
 
   function formatErrorDetail(detail) {
