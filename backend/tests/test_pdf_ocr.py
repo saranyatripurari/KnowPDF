@@ -81,6 +81,55 @@ class PDFOCRTests(unittest.TestCase):
         self.assertTrue(all(not path.exists() for path in seen_paths))
         document.close()
 
+    def test_timeout_retries_at_lower_resolution_then_continues(self):
+        document = pymupdf.open()
+        page = document.new_page()
+        tesseract = OCRService(dpi=150)
+        calls = []
+
+        def recognize(path, config, timeout):
+            calls.append((Path(path), config, timeout))
+            if len(calls) == 1:
+                raise RuntimeError("Tesseract process timeout")
+            return "retried text" if len(calls) == 2 else "next page text"
+
+        with (
+            patch("app.services.ocr_service.shutil.which", return_value="tesseract"),
+            patch(
+                "app.services.ocr_service.pytesseract.image_to_string",
+                side_effect=recognize,
+            ),
+        ):
+            result = tesseract.extract_text_from_pages([page, page])
+
+        self.assertEqual(result, ["retried text", "next page text"])
+        self.assertEqual(calls[0][1:], ("--psm 3", 30))
+        self.assertEqual(calls[1][1:], ("--psm 6", 20))
+        self.assertTrue(all(not path.exists() for path, _, _ in calls))
+        document.close()
+
+    def test_second_timeout_skips_only_that_page(self):
+        document = pymupdf.open()
+        page = document.new_page()
+        tesseract = OCRService()
+
+        with (
+            patch("app.services.ocr_service.shutil.which", return_value="tesseract"),
+            patch(
+                "app.services.ocr_service.pytesseract.image_to_string",
+                side_effect=[
+                    RuntimeError("Tesseract process timeout"),
+                    RuntimeError("Tesseract process timeout"),
+                    "next page text",
+                ],
+            ),
+            self.assertLogs("app.services.ocr_service", level="ERROR"),
+        ):
+            result = tesseract.extract_text_from_pages([page, page])
+
+        self.assertEqual(result, ["", "next page text"])
+        document.close()
+
     def test_missing_tesseract_is_reported(self):
         document = pymupdf.open()
         page = document.new_page()

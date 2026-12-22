@@ -24,6 +24,9 @@ def _compute_render_matrix(page: pymupdf.Page, dpi: int, max_side_px: int) -> py
 class OCRService:
     """Run Tesseract in a short-lived subprocess for each rendered PDF page."""
 
+    PAGE_TIMEOUT_SECONDS = 30
+    RETRY_TIMEOUT_SECONDS = 20
+
     def __init__(self, dpi: int = 150, max_side_px: int = 1600) -> None:
         self.dpi = dpi
         self.max_side_px = max_side_px
@@ -45,26 +48,66 @@ class OCRService:
 
         texts: List[str] = []
         for page in pages:
-            pixmap = page.get_pixmap(
-                matrix=_compute_render_matrix(
-                    page, dpi=self.dpi, max_side_px=self.max_side_px
-                ),
-                colorspace=pymupdf.csGRAY,
-                alpha=False,
-            )
-            with tempfile.TemporaryDirectory(prefix="rag_tesseract_") as temp_dir:
-                image_path = Path(temp_dir) / "page.png"
-                pixmap.save(str(image_path))
-                del pixmap
-                text = pytesseract.image_to_string(
-                    str(image_path),
-                    config="--psm 3",
-                    timeout=60,
+            try:
+                text = self._recognize_page(
+                    page,
+                    dpi=self.dpi,
+                    max_side_px=self.max_side_px,
+                    page_segmentation_mode=3,
+                    timeout=self.PAGE_TIMEOUT_SECONDS,
                 )
+            except RuntimeError as exc:
+                if "timeout" not in str(exc).casefold():
+                    raise
+                logger.warning(
+                    "Tesseract timed out on page %d at %d DPI; retrying at lower resolution.",
+                    page.number + 1,
+                    self.dpi,
+                )
+                try:
+                    text = self._recognize_page(
+                        page,
+                        dpi=min(self.dpi, 100),
+                        max_side_px=1000,
+                        page_segmentation_mode=6,
+                        timeout=self.RETRY_TIMEOUT_SECONDS,
+                    )
+                except RuntimeError as retry_exc:
+                    if "timeout" not in str(retry_exc).casefold():
+                        raise
+                    logger.error(
+                        "Tesseract timed out twice on page %d; leaving it unreadable and "
+                        "continuing with the remaining PDF pages.",
+                        page.number + 1,
+                    )
+                    text = ""
             texts.append(text)
 
         logger.debug("Tesseract extracted text from %d page(s).", len(texts))
         return texts
+
+    @staticmethod
+    def _recognize_page(
+        page: pymupdf.Page,
+        dpi: int,
+        max_side_px: int,
+        page_segmentation_mode: int,
+        timeout: int,
+    ) -> str:
+        pixmap = page.get_pixmap(
+            matrix=_compute_render_matrix(page, dpi=dpi, max_side_px=max_side_px),
+            colorspace=pymupdf.csGRAY,
+            alpha=False,
+        )
+        with tempfile.TemporaryDirectory(prefix="rag_tesseract_") as temp_dir:
+            image_path = Path(temp_dir) / "page.png"
+            pixmap.save(str(image_path))
+            del pixmap
+            return pytesseract.image_to_string(
+                str(image_path),
+                config=f"--psm {page_segmentation_mode}",
+                timeout=timeout,
+            )
 
     def extract_text_from_page(self, page: pymupdf.Page) -> str:
         """Extract OCR text from one PyMuPDF page."""
