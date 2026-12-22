@@ -99,7 +99,7 @@ class Settings(BaseSettings):
     )
     embedding_dimensions: int = Field(default=384, alias="EMBEDDING_DIMENSIONS")
     embedding_batch_size: int = Field(
-        default=32, ge=1, le=256, alias="EMBEDDING_BATCH_SIZE"
+        default=8, ge=1, le=256, alias="EMBEDDING_BATCH_SIZE"
     )
 
     # RAG & Chunking
@@ -114,13 +114,17 @@ class Settings(BaseSettings):
     )
 
     # Automatic OCR fallback for scanned / image-only PDF pages
-    ocr_enabled: bool = Field(default=True, alias="OCR_ENABLED")
+    ocr_enabled: bool = Field(
+        default=False,
+        alias="OCR_ENABLED",
+        description="Enable OCR for scanned PDFs; this loads an additional native model into memory.",
+    )
     ocr_engine: str = Field(
         default="auto",
         alias="OCR_ENGINE",
         description="OCR backend: 'auto' (fast Windows OCR with RapidOCR fallback), 'windows', or 'rapidocr'.",
     )
-    ocr_batch_size: int = Field(default=8, ge=1, le=32, alias="OCR_BATCH_SIZE")
+    ocr_batch_size: int = Field(default=2, ge=1, le=32, alias="OCR_BATCH_SIZE")
     ocr_dpi: int = Field(default=150, ge=100, le=300, alias="OCR_DPI")
     ocr_max_pages: int = Field(default=500, ge=1, le=2000, alias="OCR_MAX_PAGES")
     ocr_min_text_chars: int = Field(default=20, ge=1, le=200, alias="OCR_MIN_TEXT_CHARS")

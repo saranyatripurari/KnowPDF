@@ -86,6 +86,11 @@ Open: `http://127.0.0.1:8000`
 ## Configuration
 Create a `.env` file using `.env.example` and configure MongoDB, Groq, authentication, and SMTP credentials.
 
+OCR is disabled by default to keep memory use low on small hosting plans; set
+`OCR_ENABLED=true` to process scanned PDFs. OCR loads an additional local model.
+PDF ingestion is limited to one document at a time per service instance, and
+embedding inference is serialized to avoid concurrent memory spikes.
+
 ## Developer
 **Tripurari Saranya**
 

@@ -35,6 +35,7 @@ router = APIRouter(
 )
 
 READ_CHUNK_BYTES = 1024 * 1024  # 1 MiB streaming buffer
+_INGESTION_SLOT = threading.BoundedSemaphore(1)
 
 
 def _ensure_db_connected() -> None:
@@ -94,6 +95,7 @@ def upload_documents(
     for upload in files:
         safe_name = sanitize_filename(upload.filename or "document.pdf")
         temp_path = None
+        owns_ingestion_slot = False
 
         try:
             valid_meta, meta_error = validate_pdf_metadata(
@@ -136,6 +138,20 @@ def upload_documents(
             if total_bytes == 0:
                 raise ValueError(f"'{safe_name}' is empty.")
 
+            # PyTorch embeddings and OCR inference can exceed small service memory
+            # limits when multiple PDFs are processed at once.
+            if not _INGESTION_SLOT.acquire(blocking=False):
+                failed_count += 1
+                results.append(
+                    DocumentUploadItemResult(
+                        filename=safe_name,
+                        success=False,
+                        error="Another document is currently being processed. Please try again shortly.",
+                    )
+                )
+                continue
+            owns_ingestion_slot = True
+
             # Pre-scan to see if this is a large scanned PDF that should run OCR in the background.
             should_background = False
             prescan_pages = 0
@@ -171,21 +187,24 @@ def upload_documents(
                 )
                 bg_temp_path = temp_path
                 bg_doc_id = doc_info.document_id
-                # Ownership of temp_path transfers to the background worker thread.
-                temp_path = None
-
-                def _run_background_ingest() -> None:
+                def _run_background_ingest(
+                    bg_temp_path: Path = bg_temp_path,
+                    bg_doc_id: str = bg_doc_id,
+                    filename: str = safe_name,
+                    uploaded_bytes: int = total_bytes,
+                    owner_id: str = user["id"],
+                ) -> None:
                     try:
                         rag.ingest_pdf(
-                            owner_id=user["id"],
+                            owner_id=owner_id,
                             file_path=bg_temp_path,
-                            filename=safe_name,
-                            file_size_bytes=total_bytes,
+                            filename=filename,
+                            file_size_bytes=uploaded_bytes,
                             existing_document_id=bg_doc_id,
                         )
                     except Exception as bg_exc:
                         logger.exception(
-                            "Background ingestion failed for '%s': %s", safe_name, bg_exc
+                            "Background ingestion failed for '%s': %s", filename, bg_exc
                         )
                     finally:
                         if bg_temp_path is not None and bg_temp_path.exists():
@@ -193,13 +212,20 @@ def upload_documents(
                                 bg_temp_path.unlink()
                             except OSError:
                                 logger.warning("Could not remove temp file %s", bg_temp_path)
+                        _INGESTION_SLOT.release()
 
                 worker = threading.Thread(
                     target=_run_background_ingest,
                     name=f"ocr-ingest-{bg_doc_id[:8]}",
                     daemon=True,
                 )
-                worker.start()
+                try:
+                    worker.start()
+                except Exception:
+                    raise
+                # The worker now owns the temporary file and ingestion slot.
+                temp_path = None
+                owns_ingestion_slot = False
 
                 uploaded_count += 1
                 results.append(
@@ -271,6 +297,8 @@ def upload_documents(
                     temp_path.unlink()
                 except OSError:
                     logger.warning("Could not remove temp file %s", temp_path)
+            if owns_ingestion_slot:
+                _INGESTION_SLOT.release()
 
     return DocumentUploadResponse(
         uploaded=uploaded_count,

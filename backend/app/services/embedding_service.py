@@ -25,6 +25,7 @@ class EmbeddingService:
         self.batch_size = settings.embedding_batch_size
         self._model: Optional["SentenceTransformer"] = None
         self._lock = threading.Lock()
+        self._inference_lock = threading.Lock()
 
     @property
     def is_loaded(self) -> bool:
@@ -86,24 +87,26 @@ class EmbeddingService:
             return []
 
         model = self._load_model()
-        vectors = model.encode(
-            texts,
-            batch_size=self.batch_size,
-            show_progress_bar=False,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-        )
+        with self._inference_lock:
+            vectors = model.encode(
+                texts,
+                batch_size=self.batch_size,
+                show_progress_bar=False,
+                convert_to_numpy=True,
+                normalize_embeddings=True,
+            )
         return vectors.tolist()
 
     def embed_query(self, query: str) -> List[float]:
         """Generate an L2-normalized embedding vector for a single search query."""
         model = self._load_model()
-        vector = model.encode(
-            query,
-            show_progress_bar=False,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-        )
+        with self._inference_lock:
+            vector = model.encode(
+                query,
+                show_progress_bar=False,
+                convert_to_numpy=True,
+                normalize_embeddings=True,
+            )
         return vector.tolist()
 
 
