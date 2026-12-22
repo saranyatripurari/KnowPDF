@@ -40,11 +40,11 @@ class FakeEmbeddingModel:
 
 
 class MemoryLimitTests(unittest.TestCase):
-    def test_low_memory_defaults_disable_ocr_and_reduce_batches(self):
+    def test_low_memory_defaults_enable_selective_ocr_and_small_batches(self):
         settings = Settings(_env_file=None)
 
-        self.assertFalse(settings.ocr_enabled)
-        self.assertEqual(settings.ocr_batch_size, 2)
+        self.assertTrue(settings.ocr_enabled)
+        self.assertEqual(settings.ocr_batch_size, 1)
         self.assertEqual(settings.embedding_batch_size, 8)
 
     def test_embedding_inference_is_serialized(self):

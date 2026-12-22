@@ -11,7 +11,7 @@ KnowPDF is an AI-powered chatbot that allows users to upload PDF documents and a
 - **Vector Search:** MongoDB Atlas Vector Search
 - **LLM:** Groq API
 - **Embeddings:** FastEmbed with ONNX Runtime
-- **PDF Processing:** PyMuPDF
+- **PDF Processing:** PyMuPDF with Tesseract OCR fallback
 
 ## Project Structure
 
@@ -86,12 +86,16 @@ Open: `http://127.0.0.1:8000`
 ## Configuration
 Create a `.env` file using `.env.example` and configure MongoDB, Groq, authentication, and SMTP credentials.
 
-OCR is disabled by default to keep memory use low on small hosting plans; set
-`OCR_ENABLED=true` to process scanned PDFs. OCR loads an additional local model.
-PDF ingestion is limited to one document at a time per service instance, and
-embedding inference is serialized to avoid concurrent memory spikes.
-Embeddings use FastEmbed's ONNX Runtime backend to avoid loading PyTorch on
-small-memory hosting plans.
+PDFs are read with PyMuPDF first; Tesseract runs only on pages with no embedded
+text. It renders grayscale images and processes them one page at a time. Keep
+`OCR_BATCH_SIZE=1`, `OCR_DPI=150`, and `EMBEDDING_BATCH_SIZE=8` for the 512 MB
+Render instance. Ingestion is limited to one document at a time, and embeddings
+use FastEmbed's ONNX Runtime backend rather than PyTorch.
+
+Render's native Python runtime does not include the Tesseract executable. Use
+the repository's `Dockerfile` and set the service runtime to **Docker** so the
+system package is installed. In Render Environment, set `OCR_ENABLED=true`,
+`OCR_BATCH_SIZE=1`, and `OCR_DPI=150`.
 
 ## Developer
 **Tripurari Saranya**

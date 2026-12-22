@@ -64,8 +64,8 @@ def clean_text(raw_text: str) -> str:
 class PDFProcessor:
     """Extracts text page-by-page from text-based and scanned PDFs.
 
-    Uses PyMuPDF first for embedded text, and automatically falls back to local
-    RapidOCR (ONNX Runtime) for pages that have little or no extractable text.
+    Uses PyMuPDF first for embedded text, and invokes Tesseract only on pages
+    where no embedded text was extracted.
     """
 
     def __init__(
@@ -73,17 +73,11 @@ class PDFProcessor:
         ocr_enabled: bool = True,
         ocr_dpi: int = 150,
         ocr_max_pages: int = 500,
-        ocr_min_text_chars: int = 20,
-        ocr_hybrid_text_chars: int = 120,
-        ocr_engine: str = "auto",
-        ocr_batch_size: int = 8,
+        ocr_batch_size: int = 1,
     ) -> None:
         self.ocr_enabled = ocr_enabled
         self.ocr_dpi = ocr_dpi
         self.ocr_max_pages = ocr_max_pages
-        self.ocr_min_text_chars = ocr_min_text_chars
-        self.ocr_hybrid_text_chars = ocr_hybrid_text_chars
-        self.ocr_engine = ocr_engine
         self.ocr_batch_size = max(1, ocr_batch_size)
 
     @staticmethod
@@ -100,17 +94,9 @@ class PDFProcessor:
                 )
         return doc
 
-    def _page_needs_ocr(self, page: pymupdf.Page, cleaned_text: str) -> bool:
-        """Decide whether a page needs OCR (image-only or hybrid slide with sparse text)."""
-        if len(cleaned_text) < self.ocr_min_text_chars:
-            return True
-        if len(cleaned_text) < self.ocr_hybrid_text_chars:
-            try:
-                if page.get_images(full=False):
-                    return True
-            except Exception:
-                return False
-        return False
+    def _page_needs_ocr(self, cleaned_text: str) -> bool:
+        """OCR only when embedded text extraction returned no text."""
+        return not cleaned_text
 
     def inspect_ocr_requirements(self, file_path: Path) -> tuple[int, int]:
         """Fast pre-scan returning (page_count, pages_needing_ocr) without running OCR."""
@@ -124,7 +110,7 @@ class PDFProcessor:
                 try:
                     page = doc.load_page(index)
                     cleaned = clean_text(page.get_text("text") or "")
-                    if self._page_needs_ocr(page, cleaned):
+                    if self._page_needs_ocr(cleaned):
                         ocr_needed += 1
                 except Exception:
                     ocr_needed += 1
@@ -141,7 +127,7 @@ class PDFProcessor:
         Updates `summary` in place as pages are visited.
         """
         ocr_service = (
-            get_ocr_service(dpi=self.ocr_dpi, engine=self.ocr_engine)
+            get_ocr_service(dpi=self.ocr_dpi)
             if self.ocr_enabled
             else None
         )
@@ -151,7 +137,7 @@ class PDFProcessor:
             if summary.page_count == 0:
                 raise ValueError("This PDF contains zero pages.")
 
-            # Queue pages that need OCR into batches so Windows native OCR runs ~8-10x faster.
+            # Queue only page handles; Tesseract renders and processes one image at a time.
             ocr_batch: List[tuple[int, pymupdf.Page, str]] = []
             ocr_scheduled = 0
 
@@ -163,13 +149,13 @@ class PDFProcessor:
                 try:
                     ocr_results = ocr_service.extract_text_from_pages(batch_pages)
                 except Exception as exc:
-                    logger.warning(
-                        "Batch OCR failed on '%s' (%d page(s)): %s",
+                    logger.exception(
+                        "Tesseract OCR failed on '%s' (%d page(s)): %s",
                         file_path.name,
                         len(batch_pages),
                         exc,
                     )
-                    ocr_results = [""] * len(batch_pages)
+                    raise
 
                 for (p_num, _page, fallback_cleaned), ocr_raw in zip(ocr_batch, ocr_results):
                     ocr_cleaned = clean_text(ocr_raw)
@@ -228,7 +214,7 @@ class PDFProcessor:
 
                 should_ocr = (
                     page is not None
-                    and self._page_needs_ocr(page, cleaned)
+                    and self._page_needs_ocr(cleaned)
                     and ocr_service is not None
                     and ocr_scheduled < self.ocr_max_pages
                 )

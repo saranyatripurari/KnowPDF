@@ -52,9 +52,6 @@ class RAGService:
             ocr_enabled=settings.ocr_enabled,
             ocr_dpi=settings.ocr_dpi,
             ocr_max_pages=settings.ocr_max_pages,
-            ocr_min_text_chars=settings.ocr_min_text_chars,
-            ocr_hybrid_text_chars=settings.ocr_hybrid_text_chars,
-            ocr_engine=settings.ocr_engine,
             ocr_batch_size=settings.ocr_batch_size,
         )
         self.text_chunker = TextChunker(

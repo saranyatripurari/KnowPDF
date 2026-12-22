@@ -115,22 +115,13 @@ class Settings(BaseSettings):
 
     # Automatic OCR fallback for scanned / image-only PDF pages
     ocr_enabled: bool = Field(
-        default=False,
+        default=True,
         alias="OCR_ENABLED",
-        description="Enable OCR for scanned PDFs; this loads an additional native model into memory.",
+        description="Run Tesseract only on PDF pages with no embedded text.",
     )
-    ocr_engine: str = Field(
-        default="auto",
-        alias="OCR_ENGINE",
-        description="OCR backend: 'auto' (fast Windows OCR with RapidOCR fallback), 'windows', or 'rapidocr'.",
-    )
-    ocr_batch_size: int = Field(default=2, ge=1, le=32, alias="OCR_BATCH_SIZE")
+    ocr_batch_size: int = Field(default=1, ge=1, le=2, alias="OCR_BATCH_SIZE")
     ocr_dpi: int = Field(default=150, ge=100, le=300, alias="OCR_DPI")
     ocr_max_pages: int = Field(default=500, ge=1, le=2000, alias="OCR_MAX_PAGES")
-    ocr_min_text_chars: int = Field(default=20, ge=1, le=200, alias="OCR_MIN_TEXT_CHARS")
-    ocr_hybrid_text_chars: int = Field(
-        default=120, ge=20, le=500, alias="OCR_HYBRID_TEXT_CHARS"
-    )
     ocr_background_threshold_pages: int = Field(
         default=5, ge=1, le=100, alias="OCR_BACKGROUND_THRESHOLD_PAGES"
     )
