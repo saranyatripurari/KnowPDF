@@ -55,7 +55,7 @@ class PDFOCRTests(unittest.TestCase):
     def test_tesseract_receives_temporary_grayscale_files_sequentially(self):
         document = pymupdf.open()
         page = document.new_page()
-        tesseract = OCRService(dpi=150)
+        tesseract = OCRService()
         seen_paths = []
 
         def recognize(path, **_kwargs):
@@ -84,7 +84,7 @@ class PDFOCRTests(unittest.TestCase):
     def test_timeout_retries_at_lower_resolution_then_continues(self):
         document = pymupdf.open()
         page = document.new_page()
-        tesseract = OCRService(dpi=150)
+        tesseract = OCRService()
         calls = []
 
         def recognize(path, config, timeout):
@@ -103,7 +103,7 @@ class PDFOCRTests(unittest.TestCase):
             result = tesseract.extract_text_from_pages([page, page])
 
         self.assertEqual(result, ["retried text", "next page text"])
-        self.assertEqual(calls[0][1:], ("--psm 3", 30))
+        self.assertEqual(calls[0][1:], ("--psm 6", 30))
         self.assertEqual(calls[1][1:], ("--psm 6", 20))
         self.assertTrue(all(not path.exists() for path, _, _ in calls))
         document.close()

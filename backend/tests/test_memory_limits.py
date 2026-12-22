@@ -45,6 +45,7 @@ class MemoryLimitTests(unittest.TestCase):
 
         self.assertTrue(settings.ocr_enabled)
         self.assertEqual(settings.ocr_batch_size, 1)
+        self.assertEqual(settings.ocr_dpi, 120)
         self.assertEqual(settings.embedding_batch_size, 8)
 
     def test_embedding_inference_is_serialized(self):

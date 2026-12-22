@@ -88,14 +88,14 @@ Create a `.env` file using `.env.example` and configure MongoDB, Groq, authentic
 
 PDFs are read with PyMuPDF first; Tesseract runs only on pages with no embedded
 text. It renders grayscale images and processes them one page at a time. Keep
-`OCR_BATCH_SIZE=1`, `OCR_DPI=150`, and `EMBEDDING_BATCH_SIZE=8` for the 512 MB
+`OCR_BATCH_SIZE=1`, `OCR_DPI=120`, and `EMBEDDING_BATCH_SIZE=8` for the 512 MB
 Render instance. Ingestion is limited to one document at a time, and embeddings
 use FastEmbed's ONNX Runtime backend rather than PyTorch.
 
 Render's native Python runtime does not include the Tesseract executable. Use
 the repository's `Dockerfile` and set the service runtime to **Docker** so the
 system package is installed. In Render Environment, set `OCR_ENABLED=true`,
-`OCR_BATCH_SIZE=1`, and `OCR_DPI=150`.
+`OCR_BATCH_SIZE=1`, and `OCR_DPI=120`.
 
 ## Developer
 **Tripurari Saranya**

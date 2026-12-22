@@ -27,7 +27,7 @@ class OCRService:
     PAGE_TIMEOUT_SECONDS = 30
     RETRY_TIMEOUT_SECONDS = 20
 
-    def __init__(self, dpi: int = 150, max_side_px: int = 1600) -> None:
+    def __init__(self, dpi: int = 120, max_side_px: int = 1400) -> None:
         self.dpi = dpi
         self.max_side_px = max_side_px
 
@@ -53,7 +53,7 @@ class OCRService:
                     page,
                     dpi=self.dpi,
                     max_side_px=self.max_side_px,
-                    page_segmentation_mode=3,
+                    page_segmentation_mode=6,
                     timeout=self.PAGE_TIMEOUT_SECONDS,
                 )
             except RuntimeError as exc:
@@ -117,7 +117,7 @@ class OCRService:
 _ocr_service: OCRService | None = None
 
 
-def get_ocr_service(dpi: int = 150) -> OCRService:
+def get_ocr_service(dpi: int = 120) -> OCRService:
     """Return the singleton Tesseract OCR service."""
     global _ocr_service
     if _ocr_service is None:

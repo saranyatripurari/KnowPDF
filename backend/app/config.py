@@ -120,7 +120,7 @@ class Settings(BaseSettings):
         description="Run Tesseract only on PDF pages with no embedded text.",
     )
     ocr_batch_size: int = Field(default=1, ge=1, le=2, alias="OCR_BATCH_SIZE")
-    ocr_dpi: int = Field(default=150, ge=100, le=300, alias="OCR_DPI")
+    ocr_dpi: int = Field(default=120, ge=100, le=300, alias="OCR_DPI")
     ocr_max_pages: int = Field(default=500, ge=1, le=2000, alias="OCR_MAX_PAGES")
     ocr_background_threshold_pages: int = Field(
         default=5, ge=1, le=100, alias="OCR_BACKGROUND_THRESHOLD_PAGES"
